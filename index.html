@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AlgoLens</title>
+<meta name="claude:search" content="AlgoLens is a visual debugger for data-structures-and-algorithms code. Paste a Python solution, run it, and step through execution while arrays, pointers, DP tables, graphs, trees, heaps, stacks and the recursion tree are drawn and animated live. It resembles an IDE with a timeline scrubber, similar in spirit to Python Tutor but algorithm-aware.">
+<meta name="description" content="Paste Python DSA code and watch it run: arrays with moving pointers, DP tables filling in, graphs being explored, recursion trees growing. Runs fully in your browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Sofia+Sans+Condensed:wght@700;800&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#" aria-label="AlgoLens home">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="13" cy="13" r="10.5" class="lens"/><rect x="7" y="9" width="3.4" height="8" rx="1" class="b1"/><rect x="11.4" y="6.5" width="3.4" height="10.5" rx="1" class="b2"/><rect x="15.8" y="11" width="3.4" height="6" rx="1" class="b1"/><path d="M21 21l7 7" class="handle"/></svg>
+    <span>AlgoLens</span>
+  </a>
+  <span class="extitle" id="extitle"></span>
+  <div class="tools">
+    <select id="examples" aria-label="Load an example"></select>
+    <button id="run" class="primary" disabled title="Run and trace (Ctrl+Enter)">Run <kbd>Ctrl ⏎</kbd></button>
+    <span id="status" class="status busy" role="status" aria-live="polite">Starting…</span>
+  </div>
+  <div class="tools end">
+    <label class="mini">steps
+      <select id="maxsteps" aria-label="Step limit"><option value="2000">2k</option><option value="5000" selected>5k</option><option value="20000">20k</option><option value="50000">50k</option></select>
+    </label>
+    <label class="mini check"><input type="checkbox" id="autoplay" checked> autoplay</label>
+    <button id="share" class="ghost" title="Copy a link containing this code">Share</button>
+    <button id="helpbtn" class="ghost icon" aria-label="Help and keyboard shortcuts">?</button>
+  </div>
+</header>
+
+<main style="--left:40%">
+  <section class="left">
+    <div class="ed"><textarea id="code" spellcheck="false"></textarea></div>
+    <div class="io">
+      <div class="iohead"><span>Output</span><span class="iostdin">stdin</span></div>
+      <div class="iobody">
+        <pre id="out" aria-live="polite"><span class="faint">no output yet</span></pre>
+        <textarea id="stdin" spellcheck="false" placeholder="Input for input() / sys.stdin, one line each" aria-label="Program input"></textarea>
+      </div>
+    </div>
+  </section>
+  <div id="split" class="split" role="separator" aria-orientation="vertical" aria-label="Resize panels"></div>
+  <section class="right">
+    <div class="rhead">
+      <div class="tabs" role="tablist">
+        <button class="tab on" data-tab="vars" role="tab">Variables</button>
+        <button class="tab" data-tab="calls" role="tab">Call tree</button>
+        <button class="tab" data-tab="ask" role="tab" id="asktab" hidden>Ask Claude</button>
+      </div>
+      <div id="stackbar" class="stackbar"></div>
+    </div>
+    <div id="banner" class="banner" hidden></div>
+    <div id="changes" class="changes" aria-live="polite"></div>
+    <div id="stage" class="stage"><div class="hint">Loading Python in your browser…</div></div>
+    <div id="calltree" class="calltree" hidden></div>
+    <div id="askpanel" class="askpanel" hidden>
+      <p class="asklead">Ask about the paused state. Claude sees your code, the line about to run, every frame's variables and what just changed.</p>
+      <div id="presets" class="presets"></div>
+      <form id="askform" class="askform">
+        <input id="askq" type="text" placeholder="e.g. why is dist['C'] still 6 here?" aria-label="Question for Claude" autocomplete="off">
+        <button class="primary" type="submit">Ask</button>
+      </form>
+      <div id="askmeta" class="faint"></div>
+      <div id="answer" class="answer" aria-live="polite"></div>
+    </div>
+    <div id="insights" class="insights"></div>
+  </section>
+</main>
+
+<footer class="transport">
+  <div class="btns">
+    <button id="first" class="tb" aria-label="First step" title="First step (Home)"><svg viewBox="0 0 20 20"><path d="M5 4v12M16 4l-8 6 8 6z"/></svg></button>
+    <button id="back" class="tb" aria-label="Step back" title="Step back (←)"><svg viewBox="0 0 20 20"><path d="M13 4l-7 6 7 6"/></svg></button>
+    <button id="play" class="tb play" aria-label="Play" title="Play / pause (Space)"><svg class="i-play" viewBox="0 0 20 20"><path d="M6 3.5l11 6.5-11 6.5z"/></svg><svg class="i-pause" viewBox="0 0 20 20"><path d="M6 4h3v12H6zM11 4h3v12h-3z"/></svg></button>
+    <button id="fwd" class="tb" aria-label="Step forward" title="Step forward (→)"><svg viewBox="0 0 20 20"><path d="M7 4l7 6-7 6"/></svg></button>
+    <button id="last" class="tb" aria-label="Last step" title="Last step (End)"><svg viewBox="0 0 20 20"><path d="M15 4v12M4 4l8 6-8 6z"/></svg></button>
+    <button id="over" class="tb txt" title="Step over: next step at this depth or shallower (Shift+→)">over</button>
+    <button id="out-btn" class="tb txt" title="Step out of the current function (o)">out</button>
+  </div>
+  <div class="timeline">
+    <svg id="tlsvg" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <div id="cursor" class="cursor"></div>
+    <input id="scrub" type="range" min="0" max="0" value="0" aria-label="Execution timeline">
+  </div>
+  <div class="meta">
+    <span id="stepno">0 / 0</span>
+    <span id="lineno" class="faint">line –</span>
+    <label class="mini">speed
+      <select id="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1">1×</option><option value="2" selected>2×</option><option value="5">5×</option><option value="10">10×</option><option value="25">25×</option><option value="100">100×</option></select>
+    </label>
+  </div>
+</footer>
+
+<dialog id="help" class="help">
+  <h2>AlgoLens</h2>
+  <p>Paste any Python solution and press <b>Run</b>. Your code really runs (CPython compiled to WebAssembly, inside your browser), and every line it executes is recorded. Then scrub through time and watch your data structures change.</p>
+  <h3>What gets drawn automatically</h3>
+  <ul>
+    <li><b>Lists</b> become arrays. Any integer you index with (<code>nums[i]</code>, <code>a[lo]</code>) becomes a pointer under the cell. <code>lo/hi</code>, <code>l/r</code> and <code>left/right</code> pairs dim everything outside the window.</li>
+    <li><b>2-D lists</b> become grids and DP tables. <code>dp[i][j]</code> lights up the cell; string arguments label the axes.</li>
+    <li><b>Dicts or lists of neighbours</b> named like <code>graph</code>/<code>adj</code> become graphs. <code>visited</code>, <code>queue</code>, <code>dist</code>, <code>node</code>/<code>u</code> and <code>nei</code>/<code>v</code> are painted onto them.</li>
+    <li><b>Objects</b> with <code>left/right</code> or <code>children</code> become trees; <code>next</code> becomes a linked list.</li>
+    <li>Lists used with <code>heapq</code> become heaps, <code>stack</code> becomes a stack, a <code>parent</code> array becomes a union-find forest.</li>
+    <li>The <b>Call tree</b> tab grows the recursion tree with return values.</li>
+  </ul>
+  <h3>Override a view</h3>
+  <p>Use the dropdown on any card, or add a comment: <code># @viz arr: bars</code> (views: array, bars, grid, graph, stack, queue, heap, forest, dict, set, tree, linked, hide).</p>
+  <h3>Keys</h3>
+  <table class="keys"><tbody>
+    <tr><td><kbd>Ctrl</kbd> <kbd>⏎</kbd></td><td>run</td><td><kbd>Space</kbd></td><td>play / pause</td></tr>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>step</td><td><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></td><td>step over</td></tr>
+    <tr><td><kbd>o</kbd></td><td>step out</td><td><kbd>[</kbd> <kbd>]</kbd></td><td>previous / next breakpoint</td></tr>
+    <tr><td><kbd>t</kbd></td><td>switch tab</td><td><kbd>Home</kbd> <kbd>End</kbd></td><td>first / last step</td></tr>
+  </tbody></table>
+  <p class="faint">Click a line number to set a breakpoint. The number beside each line is how many times it ran.</p>
+  <button id="helpclose" class="primary">Got it</button>
+</dialog>
+<div id="toast" class="toast" hidden role="status"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/mode/python/python.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

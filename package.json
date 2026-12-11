@@ -1,0 +1,12 @@
+{
+  "name": "algolens",
+  "version": "1.0.0",
+  "description": "See your algorithm think: a visual debugger for DSA code that runs Python in the browser.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "python serve.py 8765",
+    "test": "python -m unittest discover -s tests && node tools/smoke.mjs"
+  },
+  "license": "MIT"
+}
