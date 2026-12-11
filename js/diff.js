@@ -1,7 +1,15 @@
 // AlgoLens — "what did that line just do?"
 // Compares two consecutive steps and narrates the state change in Python-ish
 // terms: q.append((2, 3)), arr[3] ↔ arr[4], dist['C']: 6 → 4, print(...)
-import { isRef, fmt } from "./model.js";
+import { isRef, fmt, LANG } from "./model.js";
+
+// method names used to narrate container changes, per language
+const VERBS = {
+  python: { append: "append", appendleft: "appendleft", pop: "pop", popleft: "popleft", add: "add", remove: "remove", del: (p, k) => `del ${p}[${k}]`, hpush: (p, x) => `heapq.heappush(${p}, ${x})`, hpop: (p, x) => `heapq.heappop(${p}) → ${x}` },
+  cpp: { append: "push_back", appendleft: "push_front", pop: "pop_back", popleft: "pop_front", add: "insert", remove: "erase", del: (p, k) => `${p}.erase(${k})`, hpush: (p, x) => `${p}.push(${x})`, hpop: (p, x) => `${p}.pop() → ${x}`, spush: "push", spop: "pop", qpush: "push", qpop: "pop" },
+  java: { append: "add", appendleft: "addFirst", pop: "removeLast", popleft: "poll", add: "add", remove: "remove", del: (p, k) => `${p}.remove(${k})`, hpush: (p, x) => `${p}.offer(${x})`, hpop: (p, x) => `${p}.poll() → ${x}`, spush: "push", spop: "pop", qpush: "offer", qpop: "poll" },
+  js: { append: "push", appendleft: "unshift", pop: "pop", popleft: "shift", add: "add", remove: "delete", del: (p, k) => `delete ${p}[${k}]`, hpush: (p, x) => `${p}.push(${x})`, hpop: (p, x) => `${p}.pop() → ${x}` },
+};
 
 const MAX_MSGS = 6;
 
@@ -28,22 +36,27 @@ export function describeChange(trace, prev, step, lineText = "") {
     if (!po || !co) return;
     const same = idx(prev, a) === idx(step, b);
     const SEQ = ["list", "tuple", "deque"];
+    const VB = VERBS[LANG] || VERBS.python;
     if (SEQ.includes(co.t) && SEQ.includes(po.t)) {
       const pv = po.v, cv = co.v;
-      const heapCall = depth === 0 && new RegExp("heap(push|pop|pushpop|replace)\\(\\s*" + path.replace(/[.$[\]]/g, "\\$&") + "\\b").exec(lineText);
+      const heapCall = depth === 0 && (co.vk === "heap" ? [null, cv.length > pv.length ? "push" : cv.length < pv.length ? "pop" : "replace"] : new RegExp("heap(push|pop|pushpop|replace)\\(\\s*" + path.replace(/[.$[\]]/g, "\\$&") + "\\b").exec(lineText));
       if (!same && heapCall) {
         const pm = new Map(); for (const x of pv) pm.set(P(x), (pm.get(P(x)) || 0) + 1);
         const added = [];
         for (const x of cv) { const k = C(x); if (pm.get(k)) pm.set(k, pm.get(k) - 1); else added.push(k); }
         const removed = [...pm].flatMap(([k, n]) => Array(n).fill(k));
         const op = heapCall[1];
-        push(op === "push" ? `heapq.heappush(${path}, ${added[0] ?? "…"})` : op === "pop" ? `heapq.heappop(${path}) → ${removed[0] ?? "…"}` : `heapq.heap${op}(${path}): +${added[0] ?? "…"} −${removed[0] ?? "…"}`);
+        push(op === "push" ? VB.hpush(path, added[0] ?? "…") : op === "pop" ? VB.hpop(path, removed[0] ?? "…") : `${path}: +${added[0] ?? "…"} −${removed[0] ?? "…"}`);
       } else if (!same) {
         const eq = (x, y) => P(x) === C(y);
-        if (cv.length === pv.length + 1 && pv.every((x, i) => eq(x, cv[i]))) push(`${path}.append(${C(cv[cv.length - 1])})`);
-        else if (cv.length === pv.length + 1 && pv.every((x, i) => eq(x, cv[i + 1]))) push(`${path}.appendleft(${C(cv[0])})`);
-        else if (cv.length === pv.length - 1 && cv.every((x, i) => eq(pv[i], x))) push(`${path}.pop() → ${P(pv[pv.length - 1])}`);
-        else if (cv.length === pv.length - 1 && cv.every((x, i) => eq(pv[i + 1], x))) push(`${path}.popleft() → ${P(pv[0])}`);
+        const isStk = co.vk === "stack", isQ = co.t === "deque" && (LANG === "cpp" || LANG === "java") && /queue|Queue|ArrayDeque|LinkedList/.test(co.tn || "");
+        const vAppend = isStk ? VB.spush || VB.append : isQ ? VB.qpush || VB.append : VB.append;
+        const vPop = isStk ? VB.spop || VB.pop : VB.pop;
+        const vPopL = isQ ? VB.qpop || VB.popleft : VB.popleft;
+        if (cv.length === pv.length + 1 && pv.every((x, i) => eq(x, cv[i]))) push(`${path}.${vAppend}(${C(cv[cv.length - 1])})`);
+        else if (cv.length === pv.length + 1 && pv.every((x, i) => eq(x, cv[i + 1]))) push(`${path}.${VB.appendleft}(${C(cv[0])})`);
+        else if (cv.length === pv.length - 1 && cv.every((x, i) => eq(pv[i], x))) push(`${path}.${vPop}() → ${P(pv[pv.length - 1])}`);
+        else if (cv.length === pv.length - 1 && cv.every((x, i) => eq(pv[i + 1], x))) push(`${path}.${vPopL}() → ${P(pv[0])}`);
         else if (cv.length === pv.length) {
           const diffs = [];
           for (let i = 0; i < cv.length; i++) if (!eq(pv[i], cv[i]) && (!isRef(cv[i]) || !isRef(pv[i]) || pv[i].r !== cv[i].r)) diffs.push(i);
@@ -64,8 +77,8 @@ export function describeChange(trace, prev, step, lineText = "") {
     if (co.t === "set" && po.t === "set") {
       if (same) return;
       const ps = new Set(po.v.map(P)), cs = new Set(co.v.map(C));
-      for (const x of cs) if (!ps.has(x)) push(`${path}.add(${x})`);
-      for (const x of ps) if (!cs.has(x)) push(`${path}.remove(${x})`);
+      for (const x of cs) if (!ps.has(x)) push(`${path}.${VB.add}(${x})`);
+      for (const x of ps) if (!cs.has(x)) push(`${path}.${VB.remove}(${x})`);
       return;
     }
     if (co.t === "dict" && po.t === "dict") {
@@ -75,7 +88,7 @@ export function describeChange(trace, prev, step, lineText = "") {
         if (!pm.has(k)) { if (!same) push(`${path}[${k}] = ${C(v)}`); }
         else walk(`${path}[${k}]`, pm.get(k), v, depth + 1);
       }
-      if (!same) for (const k of pm.keys()) if (!cm.has(k)) push(`del ${path}[${k}]`);
+      if (!same) for (const k of pm.keys()) if (!cm.has(k)) push(VB.del(path, k));
       return;
     }
     if (co.t === "obj" && po.t === "obj") {

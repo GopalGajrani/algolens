@@ -1,6 +1,11 @@
 // AlgoLens — trace model, value helpers, code analysis and the
 // "what is this variable?" classifier that picks a visualizer.
 
+// current source language: "python" | "cpp" | "java" | "js"
+export let LANG = "python";
+export function setLang(l) { LANG = l || "python"; }
+export const NULL_NAME = () => ({ python: "None", cpp: "nullptr", java: "null", js: "null" }[LANG]);
+
 export const isRef = (v) => v !== null && typeof v === "object" && "r" in v;
 export const depthOf = (s) => s.d ?? s.s.length;
 
@@ -35,16 +40,22 @@ export class Trace {
 // note: strings have a legacy String.prototype.big(), so test for objects explicitly
 const special = (v) => v !== null && typeof v === "object" && !("r" in v);
 export function fmtPrim(v, quote = true) {
-  if (v === null) return "None";
-  if (v === true) return "True";
-  if (v === false) return "False";
+  if (v === null) return NULL_NAME();
+  if (v === true) return LANG === "python" ? "True" : "true";
+  if (v === false) return LANG === "python" ? "False" : "false";
   if (typeof v === "number") {
+    if (v === 2147483647 && LANG !== "python") return LANG === "java" ? "MAX_VALUE" : LANG === "cpp" ? "INT_MAX" : String(v);
+    if (v === -2147483648 && LANG !== "python") return LANG === "java" ? "MIN_VALUE" : LANG === "cpp" ? "INT_MIN" : String(v);
     if (Number.isInteger(v)) return String(v);
     const s = String(+v.toPrecision(6));
     return s.includes(".") || s.includes("e") ? s : s + ".0";
   }
-  if (typeof v === "string") return quote ? `'${v}'` : v;
+  if (typeof v === "string") return quote ? (LANG === "python" ? `'${v}'` : `"${v}"`) : v;
+  if (special(v) && v.ch !== undefined) return quote ? `'${v.ch}'` : v.ch;
+  if (special(v) && v.d !== undefined) return Math.abs(v.d) >= 1e16 ? String(v.d) : v.d + ".0";
+  if (special(v) && v.und) return "undefined";
   if (special(v) && v.fl) return v.fl === "inf" ? "∞" : v.fl === "-inf" ? "-∞" : "nan";
+  if (special(v) && v.big === "9223372036854775807" && LANG !== "python") return LANG === "java" ? "MAX_VALUE" : "LLONG_MAX";
   if (special(v) && v.big) return v.big.length > 14 ? v.big.slice(0, 6) + "…" + v.big.slice(-4) : v.big;
   return "?";
 }
@@ -91,18 +102,28 @@ export function keyOf(trace, step, v) {
   return fmt(trace, step, v);
 }
 
-export const isNum = (v) => typeof v === "number" || (special(v) && (v.fl !== undefined || v.big !== undefined));
-export const numVal = (v) => typeof v === "number" ? v : special(v) && v.fl ? (v.fl === "inf" ? Infinity : v.fl === "-inf" ? -Infinity : NaN) : special(v) && v.big ? Number(v.big) : NaN;
+export const isNum = (v) => typeof v === "number" || (special(v) && (v.fl !== undefined || v.big !== undefined || v.d !== undefined));
+export const numVal = (v) => typeof v === "number" ? v : special(v) && v.fl ? (v.fl === "inf" ? Infinity : v.fl === "-inf" ? -Infinity : NaN) : special(v) && v.big ? Number(v.big) : special(v) && v.d !== undefined ? v.d : NaN;
+
+// strip comments; turn .get(i) / .charAt(i) / .at(i) into subscripts so the
+// same regex-based analysis works for C++, Java and JavaScript
+export function normalizeSource(code) {
+  if (LANG === "python") return code.split("\n").map((l) => l.replace(/#.*$/, "")).join("\n");
+  let s = code.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+  s = s.split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
+  s = s.replace(/->/g, ".");
+  for (let k = 0; k < 2; k++) s = s.replace(/([A-Za-z_]\w*(?:\[[^\[\]\n]*\])*)\.(?:get|charAt|at)\(([^()\n]*)\)/g, "$1[$2]");
+  return s;
+}
 
 // ---------- static code analysis ----------
 const KW = new Set(("and as assert break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield " +
-  "len min max abs int str float range list dict set tuple sorted sum enumerate zip print map filter any all ord chr bool reversed math inf self").split(" "));
+  "len min max abs int str float range list dict set tuple sorted sum enumerate zip print map filter any all ord chr bool reversed math inf self this new const auto long char double size length").split(" "));
 
 export function analyzeCode(code) {
   const subs = new Map(); // name -> array of Sets (identifiers used at each subscript depth)
   const pairs = new Map(); // name -> [[rowId, colId], ...]
-  const lines = code.split("\n").map((l) => l.replace(/#.*$/, ""));
-  const body = lines.join("\n");
+  const body = normalizeSource(code);
   const re = /([A-Za-z_]\w*)\s*((?:\[[^\[\]\n]*\])+)/g;
   let m;
   while ((m = re.exec(body))) {
@@ -128,10 +149,16 @@ export function analyzeCode(code) {
   const hre = /\bheap(?:push|pop|ify|pushpop|replace)\s*\(\s*(?:self\.)?([A-Za-z_]\w*)/g;
   while ((m = hre.exec(body))) heapVars.add(m[1]);
   const directives = new Map();
-  const dre = /#\s*@viz\s+([\w.]+)\s*:\s*([\w-]+)/g;
+  const dre = /(?:#|\/\/)\s*@viz\s+([\w.]+)\s*:\s*([\w-]+)/g;
   while ((m = dre.exec(code))) directives.set(m[1], m[2].toLowerCase());
-  const usesSelfAttrs = /\bself\.\w+\s*=/.test(body);
-  return { subs, pairs, heapVars, directives, usesSelfAttrs };
+  // JavaScript arrays used as queues (shift) and stacks (push/pop)
+  const queueVars = new Set(), stackVars = new Set();
+  if (LANG === "js") {
+    for (const q of body.matchAll(/\b([A-Za-z_$][\w$]*)\.shift\(\)/g)) queueVars.add(q[1]);
+    for (const q of body.matchAll(/\b([A-Za-z_$][\w$]*)\.pop\(\)/g)) if (!queueVars.has(q[1])) stackVars.add(q[1]);
+  }
+  const usesSelfAttrs = /\b(self|this)\.\w+\s*=/.test(body);
+  return { subs, pairs, heapVars, directives, usesSelfAttrs, queueVars, stackVars };
 }
 
 // ---------- classification ----------
@@ -158,18 +185,24 @@ export function classify(trace, step, name, v, info) {
   }
   const o = trace.obj(step, v);
   if (!o) return "scalar";
+  if (o.vk) return o.vk;
   if (o.t === "tuple" && o.v.length <= 4 && o.v.every((x) => !isRef(x))) return "scalar";
   if (o.t === "list" || o.t === "tuple") {
     if (info.heapVars.has(name)) return "heap";
+    if (info.queueVars && info.queueVars.has(name)) return "queue";
     const els = o.v;
+    // vector<string> / String[] / string arrays indexed twice (grid[r][c]) -> character grid
+    if (els.length > 1 && els.every((x) => typeof x === "string" && x.length > 1 && x.length <= 60 && x.length === els[0].length) && (info.subs.get(name) || []).length >= 2) return "grid";
     if (els.length && els.every((x) => isRef(x) && ["list", "tuple"].includes(trace.obj(step, x)?.t))) {
       const rows = els.map((x) => trace.obj(step, x));
       if (RX.edges.test(name) && rows.every((r) => r.v.length >= 2 && r.v.length <= 3 && !isRef(r.v[0]))) return "graph";
       if (RX.graph.test(name)) return "graph";
+      // short rows in a frontier ([[d, u], ...] priority queues, BFS queues of [r, c]) are a list of pairs, not a table
+      if (LANG === "js" && RX.frontier.test(name) && rows.every((r) => r.v.length <= 3)) return "array";
       if (rows.every((r) => r.t === "list") && rows.every((r) => r.v.every((c) => !isRef(c)))) return "grid";
       return "array";
     }
-    if (RX.stack.test(name) && o.t === "list") return "stack";
+    if ((RX.stack.test(name) || (info.stackVars && info.stackVars.has(name) && RX.stack.test(name))) && o.t === "list") return "stack";
     if (RX.forest.test(name) && els.length > 1 && els.every((x, i) => Number.isInteger(x) && x >= 0 && x < els.length)) return "forest";
     if (els.length && els.every((x) => isRef(x) && trace.obj(step, x)?.t === "obj")) {
       const first = trace.obj(step, els[0]);
@@ -273,7 +306,7 @@ function sortKeys(ks) {
 // which cells the line is touching (arr[j + 1], dp[i - 1][j - 1], ...).
 export function lineAccesses(line, scal) {
   const out = new Map(); // name -> [[i], [i, j], ...]
-  const code = line.replace(/#.*$/, "");
+  const code = normalizeSource(line);
   const re = /([A-Za-z_]\w*)\s*((?:\[[^\[\]\n]*\])+)/g;
   let m;
   while ((m = re.exec(code))) {
@@ -298,13 +331,15 @@ function push(map, name, idx) {
 // dictionary-style key: a bare variable or literal (memo[n], seen[node], last[ch])
 function evalKey(src, scal) {
   const s = src.trim();
-  if (/^[A-Za-z_]\w*$/.test(s) && scal.has(s)) { const v = scal.get(s); return typeof v === "string" ? "'" + v + "'" : typeof v === "number" ? String(v) : null; }
-  if (/^'[^']*'$|^"[^"]*"$/.test(s)) return "'" + s.slice(1, -1) + "'";
+  const q = (x) => fmtPrim(x, true);
+  if (/^[A-Za-z_]\w*$/.test(s) && scal.has(s)) { const v = scal.get(s); return typeof v === "string" || typeof v === "number" || (v && v.ch !== undefined) ? q(v) : null; }
+  if (/^"[^"]*"$/.test(s) || (LANG === "python" && /^'[^']*'$/.test(s))) return q(s.slice(1, -1));
+  if (/^'.'$/.test(s)) return q({ ch: s[1] });
   return null;
 }
 // tiny integer expression evaluator: + - * // % ( ) identifiers ints
 export function evalIndex(src, scal) {
-  const toks = src.match(/\/\/|[A-Za-z_]\w*|\d+|[-+*%()]|\S/g);
+  const toks = src.match(/\/\/|[A-Za-z_]\w*|\d+|[-+*%()/]|\S/g);
   if (!toks) return null;
   let p = 0;
   const peek = () => toks[p];
@@ -327,12 +362,13 @@ export function evalIndex(src, scal) {
   }
   function term() {
     let v = atom();
-    while (["*", "//", "%"].includes(peek())) {
+    while (["*", "//", "%", "/"].includes(peek())) {
       const op = next(), r = atom();
       if (op === "*") v *= r;
       else if (r === 0) throw 0;
       else if (op === "//") v = Math.floor(v / r);
-      else v = ((v % r) + r) % r;
+      else if (op === "/") { if (LANG === "python") throw 0; v = Math.trunc(v / r); }
+      else v = LANG === "python" ? ((v % r) + r) % r : v % r;
     }
     return v;
   }

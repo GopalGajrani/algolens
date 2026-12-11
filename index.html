@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AlgoLens</title>
-<meta name="claude:search" content="AlgoLens is a visual debugger for data-structures-and-algorithms code. Paste a Python solution, run it, and step through execution while arrays, pointers, DP tables, graphs, trees, heaps, stacks and the recursion tree are drawn and animated live. It resembles an IDE with a timeline scrubber, similar in spirit to Python Tutor but algorithm-aware.">
-<meta name="description" content="Paste Python DSA code and watch it run: arrays with moving pointers, DP tables filling in, graphs being explored, recursion trees growing. Runs fully in your browser.">
+<meta name="claude:search" content="AlgoLens is a visual debugger for data-structures-and-algorithms code. Paste a Python, C++, Java or JavaScript solution, run it, and step through execution while arrays, pointers, DP tables, graphs, trees, heaps, stacks and the recursion tree are drawn and animated live. It resembles an IDE with a timeline scrubber, similar in spirit to Python Tutor but algorithm-aware.">
+<meta name="description" content="Paste Python, C++, Java or JavaScript DSA code and watch it run: arrays with moving pointers, DP tables filling in, graphs being explored, recursion trees growing. Runs fully in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Sofia+Sans+Condensed:wght@700;800&display=swap">
@@ -20,6 +20,7 @@
   </a>
   <span class="extitle" id="extitle"></span>
   <div class="tools">
+    <select id="lang" class="lang" aria-label="Programming language"><option value="python">Python</option><option value="cpp">C++</option><option value="java">Java</option><option value="js">JavaScript</option></select>
     <select id="examples" aria-label="Load an example"></select>
     <button id="run" class="primary" disabled title="Run and trace (Ctrl+Enter)">Run <kbd>Ctrl ⏎</kbd></button>
     <span id="status" class="status busy" role="status" aria-live="polite">Starting…</span>
@@ -57,7 +58,7 @@
     </div>
     <div id="banner" class="banner" hidden></div>
     <div id="changes" class="changes" aria-live="polite"></div>
-    <div id="stage" class="stage"><div class="hint">Loading Python in your browser…</div></div>
+    <div id="stage" class="stage"><div class="hint">Loading…</div></div>
     <div id="calltree" class="calltree" hidden></div>
     <div id="askpanel" class="askpanel" hidden>
       <p class="asklead">Ask about the paused state. Claude sees your code, the line about to run, every frame's variables and what just changed.</p>
@@ -99,18 +100,23 @@
 
 <dialog id="help" class="help">
   <h2>AlgoLens</h2>
-  <p>Paste any Python solution and press <b>Run</b>. Your code really runs (CPython compiled to WebAssembly, inside your browser), and every line it executes is recorded. Then scrub through time and watch your data structures change.</p>
+  <p>Pick a language, paste a solution and press <b>Run</b>. Every line your code executes is recorded, all inside your browser. Then scrub through time and watch your data structures change.</p>
+  <ul>
+    <li><b>Python</b> runs on real CPython (compiled to WebAssembly).</li>
+    <li><b>JavaScript</b> runs on your browser's own engine.</li>
+    <li><b>C++</b> and <b>Java</b> run on AlgoLens's own interpreter, which covers what DSA code uses: STL containers (<code>vector</code>, <code>map</code>, <code>unordered_map</code>, <code>set</code>, <code>priority_queue</code>, <code>queue</code>, <code>stack</code>, <code>deque</code>), Java collections, classes and pointers, recursion, lambdas and comparators, <code>cin</code>/<code>cout</code> and <code>Scanner</code>. Integer overflow wraps like the real thing. Templates, multiple files and some library functions are not supported.</li>
+  </ul>
   <h3>What gets drawn automatically</h3>
   <ul>
     <li><b>Lists</b> become arrays. Any integer you index with (<code>nums[i]</code>, <code>a[lo]</code>) becomes a pointer under the cell. <code>lo/hi</code>, <code>l/r</code> and <code>left/right</code> pairs dim everything outside the window.</li>
     <li><b>2-D lists</b> become grids and DP tables. <code>dp[i][j]</code> lights up the cell; string arguments label the axes.</li>
     <li><b>Dicts or lists of neighbours</b> named like <code>graph</code>/<code>adj</code> become graphs. <code>visited</code>, <code>queue</code>, <code>dist</code>, <code>node</code>/<code>u</code> and <code>nei</code>/<code>v</code> are painted onto them.</li>
     <li><b>Objects</b> with <code>left/right</code> or <code>children</code> become trees; <code>next</code> becomes a linked list.</li>
-    <li>Lists used with <code>heapq</code> become heaps, <code>stack</code> becomes a stack, a <code>parent</code> array becomes a union-find forest.</li>
+    <li>Lists used with <code>heapq</code>, and every <code>priority_queue</code>/<code>PriorityQueue</code>, become heaps, <code>stack</code> becomes a stack, a <code>parent</code> array becomes a union-find forest.</li>
     <li>The <b>Call tree</b> tab grows the recursion tree with return values.</li>
   </ul>
   <h3>Override a view</h3>
-  <p>Use the dropdown on any card, or add a comment: <code># @viz arr: bars</code> (views: array, bars, grid, graph, stack, queue, heap, forest, dict, set, tree, linked, hide).</p>
+  <p>Use the dropdown on any card, or add a comment: <code># @viz arr: bars</code> (or <code>// @viz arr: bars</code>) (views: array, bars, grid, graph, stack, queue, heap, forest, dict, set, tree, linked, hide).</p>
   <h3>Keys</h3>
   <table class="keys"><tbody>
     <tr><td><kbd>Ctrl</kbd> <kbd>⏎</kbd></td><td>run</td><td><kbd>Space</kbd></td><td>play / pause</td></tr>
@@ -125,6 +131,8 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/codemirror.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/mode/python/python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/mode/clike/clike.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.18/mode/javascript/javascript.min.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

@@ -66,7 +66,9 @@ async function main() {
 
   const load = (id, frac, tab = "vars", scroll = 0) => evaluate(`(async () => {
     const A = AlgoLens;
-    A.loadExample(A.EXAMPLES.find(e => e.id === ${JSON.stringify(id)}), true);
+    const hit = A.findExample(${JSON.stringify(id)});
+    if (hit.lang !== A.app.lang) A.setLanguage(hit.lang);
+    A.loadExample(hit.ex, true);
     await new Promise(res => { const iv = setInterval(() => { if (!document.querySelector('#run').disabled && A.app.trace && !A.app.dirty) { clearInterval(iv); res(); } }, 50); });
     A.setTab(${JSON.stringify(tab)});
     A.go(Math.floor((A.app.trace.length - 1) * ${frac}));
@@ -89,6 +91,10 @@ async function main() {
     ["heap", "heap", 0.7, "vars"],
     ["trie", "trie", 0.8, "vars"],
     ["bubble", "bubble", 0.4, "vars"],
+    ["lang-cpp-dijkstra", "cpp/dijkstra", 0.55, "vars"],
+    ["lang-java-nqueens", "java/nqueens", 0.34, "vars"],
+    ["lang-js-bst", "js/bst", 0.63, "vars"],
+    ["lang-cpp-grid", "cpp/grid-bfs", 0.5, "vars"],
   ];
   const only = process.env.ONLY ? process.env.ONLY.split(",") : null;
   for (const [name, id, frac, tab, scroll] of shots) {

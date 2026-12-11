@@ -1,7 +1,8 @@
 // AlgoLens — "Ask Claude" about the paused program state.
 // Available when the page is hosted as a Claude artifact (the `sample`
 // capability); everywhere else the tab simply never appears.
-import { fmt } from "./model.js";
+import { fmt, LANG } from "./model.js";
+const LANG_NAMES = { python: "Python", cpp: "C++", java: "Java", js: "JavaScript" };
 import { describeChange } from "./diff.js";
 
 let sample = null;
@@ -50,7 +51,7 @@ export const PRESETS = [
 
 export async function ask(app, question, onText, signal) {
   if (!sample) throw new Error("Claude is not available on this page.");
-  const prompt = `You are AlgoLens's built-in tutor. A student is stepping through their Python algorithm in a visual debugger and paused here.
+  const prompt = `You are AlgoLens's built-in tutor. A student is stepping through their ${LANG_NAMES[LANG] || "Python"} algorithm in a visual debugger and paused here.
 
 ${buildContext(app)}
 

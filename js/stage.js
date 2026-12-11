@@ -2,7 +2,7 @@
 // cards (deduplicated across frames), overlays shared between views, and
 // linked structures grouped by root.
 
-import { isRef, fmt, fmtPrim, esc, keyOf, classify, RX, lineAccesses } from "./model.js";
+import { isRef, fmt, fmtPrim, esc, keyOf, classify, RX, lineAccesses, LANG } from "./model.js";
 import * as V from "./views.js";
 
 const PALETTE = ["#ff4a1c", "#2f7bff", "#10a36f", "#b24be0", "#d99400", "#e0337a", "#0aa3b5", "#7d8f00"];
@@ -17,12 +17,12 @@ export function resetColors() { colorMap.clear(); }
 function frameVars(trace, step, f) {
   const out = [];
   for (const [name, v] of f.v) {
-    if (name === "self" && isRef(v)) {
+    if ((name === "self" || name === "this") && isRef(v)) {
       const o = trace.obj(step, v);
       if (o && o.t === "obj") {
         const looksLikeNode = o.a.some(([k]) => ["left", "right", "next", "children"].includes(k));
         if (!looksLikeNode) {
-          for (const [k, x] of o.a) out.push({ name: "self." + k, base: k, v: x });
+          for (const [k, x] of o.a) out.push({ name: name + "." + k, base: k, v: x, self: name });
           continue;
         }
       }
@@ -151,8 +151,8 @@ export function renderStage(app) {
       if (!prev) return undefined;
       const pf = prev.s.find((f) => f.id === entry.frameId);
       if (!pf) return undefined;
-      if (entry.name.startsWith("self.")) {
-        const s = pf.v.find(([n]) => n === "self");
+      if (entry.name.startsWith("self.") || entry.name.startsWith("this.")) {
+        const s = pf.v.find(([n]) => n === entry.name.split(".")[0]);
         const o = s && trace.obj(prev, s[1]);
         const a = o && o.a && o.a.find(([k]) => k === entry.base);
         return a ? a[1] : undefined;
@@ -253,7 +253,7 @@ function cardHtml(ctx, e, app) {
   let o = isRef(e.v) ? trace.obj(step, e.v) : null;
   const t = o ? o.t : "str";
   const len = o ? (o.v ? o.v.length + (o.more || 0) : o.k ? o.k.length + (o.more || 0) : null) : e.v.length;
-  const ty = o ? (o.t === "obj" ? o.c : o.t === "dict" && o.sub ? o.sub : o.t) : "str";
+  const ty = o ? (o.tn ? o.tn : o.t === "obj" ? o.c : o.t === "dict" && o.sub ? o.sub : o.t) : ({ python: "str", cpp: "string", java: "String", js: "string" }[LANG]);
   let body;
   try {
     switch (e.kind) {

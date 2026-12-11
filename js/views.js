@@ -2,7 +2,7 @@
 // structure) of the current step into an HTML/SVG string. The stage then
 // morphs the DOM so pointers and nodes glide instead of jumping.
 
-import { isRef, fmt, fmtPrim, esc, keyOf, isNum, numVal, extractGraph, RX } from "./model.js";
+import { isRef, fmt, fmtPrim, esc, keyOf, isNum, numVal, extractGraph, RX, NULL_NAME } from "./model.js";
 
 const WINDOW_PAIRS = [["lo", "hi"], ["low", "high"], ["l", "r"], ["left", "right"], ["start", "end"], ["s", "e"], ["i", "j"]];
 
@@ -185,7 +185,9 @@ export function objectView(ctx, entry) {
 export function gridView(ctx, entry, mode = "grid") {
   const { trace, step } = ctx;
   const o = trace.obj(step, entry.v);
-  const rows = o.v.map((r) => trace.obj(step, r)?.v || []);
+  // rows are lists, or strings (vector<string> grid) shown one character per cell
+  const rowsOf = (tr, st, obj) => obj.v.map((r) => (typeof r === "string" ? [...r] : tr.obj(st, r)?.v || []));
+  const rows = rowsOf(trace, step, o);
   const R = Math.min(rows.length, 60);
   const C = Math.min(Math.max(0, ...rows.map((r) => r.length)), 60);
   // previous values for change flashes
@@ -193,7 +195,7 @@ export function gridView(ctx, entry, mode = "grid") {
   const pv = ctx.prevValue(entry);
   if (isRef(pv)) {
     const po = trace.obj(ctx.prev, pv);
-    if (po && po.v) prevRows = po.v.map((r) => (trace.obj(ctx.prev, r)?.v || []).map((x) => fmt(trace, ctx.prev, x)));
+    if (po && po.v) prevRows = rowsOf(trace, ctx.prev, po).map((r) => r.map((x) => fmt(trace, ctx.prev, x)));
   }
   const flat = [];
   for (const r of rows) for (const c of r) flat.push(c);
@@ -256,11 +258,12 @@ export function gridView(ctx, entry, mode = "grid") {
         const a = Number.isFinite(n) ? 6 + ((n - lo) / (hi - lo)) * 44 : 0;
         style = `--heat:${a.toFixed(0)}%`;
         cls.push("heat");
-      } else if (typeof v === "string") {
-        if (/^[#X█▓]$/.test(v)) cls.push("wall");
-        else if (/^[.0 _]$/.test(v)) cls.push("blank");
-        else if (/^[Q♛]$/.test(v)) cls.push("queen");
-        else if (v.length === 1) cls.push("letter");
+      } else if (typeof v === "string" || (v && v.ch !== undefined)) {
+        const sv = typeof v === "string" ? v : v.ch;
+        if (/^[#X█▓]$/.test(sv)) cls.push("wall");
+        else if (/^[.0 _]$/.test(sv)) cls.push("blank");
+        else if (/^[Q♛]$/.test(sv)) cls.push("queen");
+        else if (sv.length === 1) cls.push("letter");
       }
       const coord = `(${i},${j})`;
       if (tcells.has(i + "," + j) || trows.has(i)) cls.push("touch");
@@ -269,7 +272,7 @@ export function gridView(ctx, entry, mode = "grid") {
       const hit = cellHit.get(i + "," + j) || (ov.current.has(coord) ? { color: "var(--acc)" } : null);
       if (hit) { cls.push("cur"); style += `;--pc:${hit.color}`; }
       else if (ov.neighbor.has(coord)) cls.push("nb");
-      html += `<div class="${cls.join(" ")}" style="${style}" title="[${i}][${j}] = ${esc(t)}">${esc(t === "None" ? "·" : t === "True" ? "T" : t === "False" ? "" : t)}</div>`;
+      html += `<div class="${cls.join(" ")}" style="${style}" title="[${i}][${j}] = ${esc(t)}">${esc(t === NULL_NAME() || t === "undefined" ? "·" : t === "True" || t === "true" ? "T" : t === "False" || t === "false" ? "" : t)}</div>`;
     }
   }
   html += "</div>";
@@ -554,6 +557,6 @@ export function linkedView(ctx, struct) {
     const t = tags.get(c.ref.r) || [];
     return `<div class="ln${t.some((x) => x.active) ? " cur" : ""}" data-k="l-${c.ref.r}"><div class="tags">${t.map((tg) => `<span${tg.faint ? ' class="faint"' : ""} style="color:${tg.color}">${esc(tg.name)}</span>`).join("")}</div><div class="box"><b>${esc(nodeLabel(trace, step, c.o))}</b><span class="nx"></span></div></div>${i < chain.length - 1 ? `<div class="arrow${doubly ? " both" : ""}"></div>` : ""}`;
   }).join("");
-  const tail = loopTo >= 0 ? `<div class="arrow"></div><div class="loop">↺ back to #${loopTo}</div>` : `<div class="arrow"></div><div class="nil">None</div>`;
+  const tail = loopTo >= 0 ? `<div class="arrow"></div><div class="loop">↺ back to #${loopTo}</div>` : `<div class="arrow"></div><div class="nil">${NULL_NAME()}</div>`;
   return `<div class="llist">${cells}${tail}</div>`;
 }

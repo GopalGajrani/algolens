@@ -1,11 +1,31 @@
 // AlgoLens — application shell: editor, worker, playback, timeline, sharing.
-import { Trace, analyzeCode, esc, fmt, depthOf } from "./model.js";
+import { Trace, analyzeCode, esc, fmt, depthOf, setLang } from "./model.js";
 import { renderStage, resetColors } from "./stage.js";
 import { callTree, callStats } from "./calltree.js";
 import { morph } from "./morph.js";
 import { describeChange } from "./diff.js";
 import { initAI, ask, PRESETS } from "./ai.js";
 import { EXAMPLES } from "./examples.js";
+import { CPP } from "./examples-cpp.js";
+import { JAVA } from "./examples-java.js";
+import { JS } from "./examples-js.js";
+
+// language registry: editor mode, which worker runs it, examples, draft slot
+const LANGS = {
+  python: { name: "Python", mode: "python", worker: "py", examples: EXAMPLES, draft: "algolens:draft", stdin: "Input for input() / sys.stdin, one line each" },
+  cpp: { name: "C++", mode: "text/x-c++src", worker: "lang", examples: CPP, draft: "algolens:draft:cpp", stdin: "Input for cin / scanf" },
+  java: { name: "Java", mode: "text/x-java", worker: "lang", examples: JAVA, draft: "algolens:draft:java", stdin: "Input for Scanner / BufferedReader" },
+  js: { name: "JavaScript", mode: "javascript", worker: "lang", examples: JS, draft: "algolens:draft:js", stdin: "Input: require('fs').readFileSync(0, 'utf8') or readLine()" },
+};
+// example ids are unique per language; non-Python ones are addressed as "cpp/dijkstra"
+const exampleKey = (lang, ex) => (lang === "python" ? ex.id : lang + "/" + ex.id);
+function findExample(key) {
+  for (const [lang, L] of Object.entries(LANGS)) {
+    const ex = L.examples.find((x) => exampleKey(lang, x) === key);
+    if (ex) return { lang, ex };
+  }
+  return null;
+}
 
 const $ = (s) => document.querySelector(s);
 const store = {
@@ -15,7 +35,7 @@ const store = {
 
 const app = {
   trace: null, info: null, i: 0, sel: null, viewAs: new Map(), bps: new Set(),
-  playing: false, timer: null, tab: "vars", dirty: false, worker: null, ready: false, runStart: 0,
+  playing: false, timer: null, tab: "vars", dirty: false, workers: {}, readyW: {}, runStart: 0, lang: "python",
   callArgs(id) { const c = this.trace?.calls[id]; return c ? c.a : ""; },
 };
 
@@ -32,7 +52,7 @@ cm.on("gutterClick", (c, line, gutter) => {
   if (gutter === "CodeMirror-linenumbers" || gutter === "bp") toggleBp(line + 1);
 });
 cm.on("change", () => {
-  store.set("algolens:draft", cm.getValue());
+  store.set(LANGS[app.lang].draft, cm.getValue());
   if (!app.loading) $("#extitle").textContent = "Your code";
   if (app.trace && !app.dirty) { app.dirty = true; setStatus("edited — press Run to trace again", "warn"); clearMarks(); }
 });
@@ -56,37 +76,53 @@ function mark(line, cls) {
   marks.push([line - 1, cls]);
 }
 
-// ---------- worker ----------
-function startWorker() {
-  app.ready = false;
-  app.worker = new Worker(new URL("./worker.js", import.meta.url));
-  app.worker.onmessage = (ev) => {
+// ---------- workers ----------
+// "py" hosts Pyodide (started only when Python is used); "lang" runs the
+// C++/Java interpreter and the JavaScript tracer.
+function startWorker(kind) {
+  app.readyW[kind] = false;
+  const w = kind === "py" ? new Worker(new URL("./worker.js", import.meta.url)) : new Worker(new URL("./worker-lang.js", import.meta.url), { type: "module" });
+  app.workers[kind] = w;
+  w.onmessage = (ev) => {
     const m = ev.data;
     if (m.type === "status") setStatus(m.text, "busy");
-    else if (m.type === "ready") { app.ready = true; setStatus("Python ready", "ok"); $("#run").disabled = false; if (app.pending) { const p = app.pending; app.pending = null; send(p); } }
+    else if (m.type === "ready") {
+      app.readyW[kind] = true;
+      if (LANGS[app.lang].worker === kind && !app.pending) { setStatus(LANGS[app.lang].name + " ready", "ok"); $("#run").disabled = false; }
+      if (app.pending && LANGS[app.pending.lang].worker === kind) { const p = app.pending; app.pending = null; send(p); }
+    }
     else if (m.type === "result") onResult(m);
     else if (m.type === "fatal") { setStatus(m.text, "err"); $("#run").disabled = false; clearTimeout(app.killer); }
   };
+  w.onerror = (e) => { setStatus("Could not start the " + (kind === "py" ? "Python" : "language") + " runtime: " + (e.message || "worker error"), "err"); $("#run").disabled = false; };
+}
+function ensureWorker(lang) {
+  const kind = LANGS[lang].worker;
+  if (!app.workers[kind]) startWorker(kind);
+  return kind;
 }
 
 function send(payload) {
+  const kind = LANGS[payload.lang].worker;
   app.runStart = performance.now();
   setStatus("Tracing…", "busy");
-  app.worker.postMessage(payload);
+  app.workers[kind].postMessage(payload);
   clearTimeout(app.killer);
   app.killer = setTimeout(() => {
-    app.worker.terminate();
+    app.workers[kind].terminate();
+    app.workers[kind] = null;
     setStatus("Stopped: still running after 20 s. Infinite loop, or try fewer steps.", "err");
     $("#run").disabled = false;
-    startWorker();
+    ensureWorker(payload.lang);
   }, 20000);
 }
 
 function run() {
   pause();
-  const payload = { type: "run", code: cm.getValue(), stdin: $("#stdin").value, maxSteps: +$("#maxsteps").value };
+  const payload = { type: "run", lang: app.lang, code: cm.getValue(), stdin: $("#stdin").value, maxSteps: +$("#maxsteps").value };
   $("#run").disabled = true;
-  if (!app.ready) { app.pending = payload; setStatus("Starting Python (first run downloads ~10 MB)…", "busy"); return; }
+  const kind = ensureWorker(app.lang);
+  if (!app.readyW[kind]) { app.pending = payload; setStatus(kind === "py" ? "Starting Python (first run downloads ~10 MB)…" : "Starting…", "busy"); return; }
   send(payload);
 }
 
@@ -94,6 +130,7 @@ function onResult(m) {
   clearTimeout(app.killer);
   $("#run").disabled = false;
   const raw = JSON.parse(m.json);
+  setLang(raw.lang || "python");
   const trace = new Trace(raw);
   app.trace = trace;
   app.info = analyzeCode(cm.getValue());
@@ -355,9 +392,43 @@ $("#calltree").addEventListener("click", (e) => {
 
 // ---------- examples, sharing, help ----------
 const exSel = $("#examples");
-const groups = [...new Set(EXAMPLES.map((x) => x.group))];
-exSel.innerHTML = `<option value="">Examples…</option>` + groups.map((g) => `<optgroup label="${esc(g)}">${EXAMPLES.filter((x) => x.group === g).map((x) => `<option value="${x.id}">${esc(x.title)}</option>`).join("")}</optgroup>`).join("");
-exSel.onchange = () => { const ex = EXAMPLES.find((x) => x.id === exSel.value); if (ex) loadExample(ex, true); exSel.value = ""; };
+function buildExampleMenu() {
+  const list = LANGS[app.lang].examples;
+  const groups = [...new Set(list.map((x) => x.group))];
+  exSel.innerHTML = `<option value="">Examples…</option>` + groups.map((g) => `<optgroup label="${esc(g)}">${list.filter((x) => x.group === g).map((x) => `<option value="${x.id}">${esc(x.title)}</option>`).join("")}</optgroup>`).join("");
+}
+exSel.onchange = () => { const ex = LANGS[app.lang].examples.find((x) => x.id === exSel.value); if (ex) loadExample(ex, true); exSel.value = ""; };
+
+// switch the editor (mode, examples, stdin hint, worker) to a language
+function setLanguage(lang, { keepCode = false } = {}) {
+  if (!LANGS[lang]) lang = "python";
+  if (app.lang !== lang && !keepCode) store.set(LANGS[app.lang].draft, cm.getValue());
+  app.lang = lang;
+  setLang(lang);
+  store.set("algolens:lang", lang);
+  $("#lang").value = lang;
+  cm.setOption("mode", LANGS[lang].mode);
+  $("#stdin").placeholder = LANGS[lang].stdin;
+  document.documentElement.dataset.lang = lang;
+  buildExampleMenu();
+  ensureWorker(lang);
+  const kind = LANGS[lang].worker;
+  if (app.readyW[kind]) { setStatus(LANGS[lang].name + " ready", "ok"); $("#run").disabled = false; }
+}
+$("#lang").onchange = () => {
+  const lang = $("#lang").value;
+  pause();
+  setLanguage(lang);
+  const draft = store.get(LANGS[lang].draft);
+  if (draft && draft.trim()) {
+    app.loading = true; cm.setValue(draft); app.loading = false;
+    $("#stdin").value = "";
+    $("#extitle").textContent = "Your last " + LANGS[lang].name + " draft";
+    try { history.replaceState(null, "", location.pathname + location.search); } catch { /* sandboxed */ }
+    run();
+  } else loadExample(defaultExample(lang), true);
+};
+const defaultExample = (lang) => LANGS[lang].examples.find((x) => x.id === "grid-bfs") || LANGS[lang].examples[0];
 
 function loadExample(ex, autorun) {
   app.viewAs.clear();
@@ -366,7 +437,7 @@ function loadExample(ex, autorun) {
   app.loading = false;
   $("#stdin").value = ex.stdin || "";
   $("#extitle").textContent = ex.title;
-  try { history.replaceState(null, "", "#" + ex.id); } catch { /* sandboxed */ }
+  try { history.replaceState(null, "", "#" + exampleKey(app.lang, ex)); } catch { /* sandboxed */ }
   if (autorun) run();
 }
 
@@ -389,7 +460,8 @@ async function unpack(s) {
 }
 $("#share").onclick = async () => {
   try {
-    const url = location.href.split("#")[0] + "#code=" + (await pack(cm.getValue()));
+    const prefix = app.lang === "python" ? "#" : "#lang=" + app.lang + "&";
+    const url = location.href.split("#")[0] + prefix + "code=" + (await pack(cm.getValue()));
     await navigator.clipboard.writeText(url);
     toast("Link copied: anyone who opens it sees this code, ready to trace.");
   } catch {
@@ -461,23 +533,38 @@ initAI(() => { $("#asktab").hidden = false; });
 
 // ---------- boot ----------
 (async () => {
-  startWorker();
-  const h = location.hash.slice(1);
+  let h = location.hash.slice(1);
   let loaded = false;
+  // #lang=cpp&code=…  (Python links have no lang)
+  let lang = store.get("algolens:lang") || "python";
+  const lm = /^lang=(\w+)&?/.exec(h);
+  if (lm) { lang = LANGS[lm[1]] ? lm[1] : "python"; h = h.slice(lm[0].length); }
   if (h.startsWith("code=")) {
+    if (!lm) lang = "python";
+    setLanguage(lang, { keepCode: true });
     try { app.loading = true; cm.setValue(await unpack(h.slice(5))); $("#extitle").textContent = "Shared code"; loaded = true; } catch { /* bad link */ } finally { app.loading = false; }
   }
-  if (!loaded) {
-    const ex = EXAMPLES.find((x) => x.id === h);
-    if (ex) { loadExample(ex, false); loaded = true; }
+  if (!loaded && h) {
+    const hit = findExample(h);
+    if (hit) { setLanguage(hit.lang, { keepCode: true }); loadExample(hit.ex, false); loaded = true; }
   }
   if (!loaded) {
-    const draft = store.get("algolens:draft");
+    setLanguage(lang, { keepCode: true });
+    const draft = store.get(LANGS[lang].draft);
     if (draft && draft.trim()) { app.loading = true; cm.setValue(draft); app.loading = false; $("#extitle").textContent = "Your last draft"; }
-    else loadExample(EXAMPLES.find((x) => x.id === "grid-bfs"), false);
+    else loadExample(defaultExample(lang), false);
   }
   run();
 })();
 
+// typing or pasting an example address (#cpp/dijkstra) into the URL bar
+window.addEventListener("hashchange", () => {
+  const hit = findExample(location.hash.slice(1));
+  if (!hit) return;
+  pause();
+  if (hit.lang !== app.lang) setLanguage(hit.lang);
+  loadExample(hit.ex, true);
+});
+
 // handle for automated tests and the curious
-window.AlgoLens = { app, go, run, loadExample, EXAMPLES, renderStage, callTree, setTab };
+window.AlgoLens = { app, go, run, loadExample, EXAMPLES, LANGS, setLanguage, findExample, renderStage, callTree, setTab };

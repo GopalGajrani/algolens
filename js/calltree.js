@@ -1,5 +1,6 @@
 // AlgoLens — recursion / call tree, grown live as the program runs.
 import { esc } from "./model.js";
+const NULLS = new Set(["None", "null", "nullptr", "undefined"]);
 
 const MAX_NODES = 700;
 
@@ -30,8 +31,8 @@ export function callTree(trace, i) {
     const a = c.a.length > 18 ? c.a.slice(0, 17) + "…" : c.a;
     return `${c.f}(${a})`;
   };
-  const rv = (c) => (c.e >= 0 && c.e <= i && c.r !== null && c.r !== "None" ? (c.r.length > 12 ? c.r.slice(0, 11) + "…" : c.r) : "");
-  const W = Math.min(230, Math.max(64, ...nodes.map((c) => (label(c).length + (c.e >= 0 && c.r !== "None" ? Math.min(12, (c.r || "").length) + 3 : 0)) * 7 + 18)));
+  const rv = (c) => (c.e >= 0 && c.e <= i && c.r !== null && !NULLS.has(c.r) ? (c.r.length > 12 ? c.r.slice(0, 11) + "…" : c.r) : "");
+  const W = Math.min(230, Math.max(64, ...nodes.map((c) => (label(c).length + (c.e >= 0 && !NULLS.has(c.r || "None") ? Math.min(12, (c.r || "").length) + 3 : 0)) * 7 + 18)));
   // the same call made again (same function, same arguments): overlapping subproblems
   const seenKey = new Map();
   for (const c of nodes) { const k = c.f + "(" + c.a + ")"; if (!seenKey.has(k)) seenKey.set(k, c.id); }

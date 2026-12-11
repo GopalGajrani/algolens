@@ -28,7 +28,9 @@ jobs:
           node-version: "22"
       - name: Tracer unit tests
         run: python -m unittest discover -s tests -v
-      - name: Render every step of every example
+      - name: C++ / Java / JavaScript semantics
+        run: node tests/test_langs.mjs
+      - name: Render every step of every example (all four languages)
         run: node tools/smoke.mjs
 
   deploy:
