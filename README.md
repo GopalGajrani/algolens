@@ -6,7 +6,7 @@
 
 > No install, no server, no sign-up. Everything runs locally in your browser tab.
 
-**Live demo:** `https://<your-github-username>.github.io/algolens/` (see [Deploy](#deploy-your-own-copy)). The Claude-artifact build adds the *Ask Claude* tab.
+**Live demo: https://gopalgajrani.github.io/algolens/** The Claude-artifact build adds the *Ask Claude* tab.
 
 ---
 
